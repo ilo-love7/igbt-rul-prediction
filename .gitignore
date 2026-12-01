@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# data: large and regenerable by src/download_data.py
+data/raw/
+data/processed/
+data/_parts/
+
+# intermediate SPICE decks (regenerated on every run)
+netlists/*.cir
+
+# keep figures/ and reports/ committed: they are the evidence the README cites
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,50 @@
+{
+  "source": "synthetic surrogate (physics-based generator)",
+  "threshold_pct": 5.0,
+  "devices": [
+    {
+      "name": "Device_1",
+      "eol": 11497.0,
+      "final_hi": 10.395989837213532
+    },
+    {
+      "name": "Device_2",
+      "eol": 6499.0,
+      "final_hi": 24.778987990715542
+    },
+    {
+      "name": "Device_3",
+      "eol": 9592.0,
+      "final_hi": 23.535095302345567
+    },
+    {
+      "name": "Device_4",
+      "eol": 10462.0,
+      "final_hi": 11.806001163022026
+    },
+    {
+      "name": "Device_5",
+      "eol": 13495.0,
+      "final_hi": 12.301277456878768
+    },
+    {
+      "name": "Device_6",
+      "eol": 15206.0,
+      "final_hi": 10.421557579695872
+    }
+  ],
+  "summary": {
+    "rul_physics": {
+      "rmse": 6878.482357405078,
+      "mape_pct": 136.93767535132693,
+      "phm_score": 2.6423744452522255,
+      "bias": 1950.8218316125883
+    },
+    "rul_learned": {
+      "rmse": 3861.2497023832275,
+      "mape_pct": 120.45174376684346,
+      "phm_score": 2.417650588197289,
+      "bias": 793.9081233162113
+    }
+  }
+}
