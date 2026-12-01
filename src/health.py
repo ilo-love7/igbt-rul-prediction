@@ -16,16 +16,19 @@ class DeviceHI:
     hi: np.ndarray            # V_CE(on) rise, in percent of the initial value
     vce: np.ndarray
     eol_cycles: float         # first cycle where HI crosses the threshold
+    threshold_pct: float = 5.0  # the threshold actually used (may be noise-lifted)
 
 
 def on_state_vce(data: np.ndarray, window: int = 15) -> np.ndarray:
-    """Extract the on-state saturation voltage from the raw record.
+    """Rolling-median smoother for the on-state measurement.
 
-    For the NASA files each row already is one on-state measurement, so a
-    rolling median is enough to remove switching noise.  For real waveforms the
-    same helper works after resampling to one row per cycle.
+    Accepts either the raw ``(n, 4)`` record (V_CE in column 1) or a 1-D
+    sequence.  For the NASA files each row already is one on-state measurement,
+    so a rolling median is enough to remove switching noise.
     """
-    vce = data[:, 1]
+    vce = np.asarray(data, dtype=float)
+    if vce.ndim == 2:
+        vce = vce[:, 1]
     if window > 1 and len(vce) > window:
         pad = window // 2
         padded = np.pad(vce, pad, mode="edge")
@@ -34,19 +37,47 @@ def on_state_vce(data: np.ndarray, window: int = 15) -> np.ndarray:
     return vce
 
 
-def build_hi(device, threshold_pct: float = 5.0) -> DeviceHI:
-    """Health indicator: relative rise of V_CE(on) in percent."""
-    vce = on_state_vce(device.data)
+def build_hi(device, threshold_pct: float = 5.0,
+             noise_aware: bool | None = None) -> DeviceHI:
+    """Health indicator: relative rise of the on-state quantity in percent.
+
+    Uses the directly measured ``R_on`` when the loader provides one (real NASA
+    data, where the switched current varies and V_CE alone is confounded), and
+    otherwise falls back to the smoothed V_CE(on) record.
+
+    ``noise_aware`` lifts the failure threshold to ``4 sigma`` of the indicator
+    measured over the first 40 % of the trajectory, so that the nominal 5 %
+    threshold is not tripped by measurement noise.  It defaults to ``None``,
+    meaning "only when a measured ``R_on`` is present": the synthetic V_CE
+    record is deliberately clean and 5 % is the literature threshold, so there
+    is nothing to correct there, while the real archive carries roughly 5 %
+    noise on ``R_on`` and without the lift it would declare failure on the
+    fourth cycle.
+    """
+    r_on = getattr(device, "r_on", None)
+    has_r_on = r_on is not None and len(r_on) == device.data.shape[0]
+    if has_r_on:
+        vce = on_state_vce(np.asarray(r_on, dtype=float), window=51)
+    else:
+        vce = on_state_vce(device.data)
     vce0 = float(np.median(vce[: max(20, len(vce) // 50)]))
     hi = (vce - vce0) / vce0 * 100.0
     cycles = device.data[:, 0]
 
-    above = np.where(hi >= threshold_pct)[0]
+    if noise_aware is None:
+        noise_aware = has_r_on
+    thr = threshold_pct
+    if noise_aware and len(hi) >= 100:
+        head = hi[: max(50, int(0.4 * len(hi)))]
+        sigma = 1.4826 * float(np.median(np.abs(head - np.median(head))))
+        thr = max(threshold_pct, 4.0 * sigma)
+
+    above = np.where(hi >= thr)[0]
     if len(above):
         eol = float(cycles[above[0]])
     else:
         eol = float(cycles[-1])
-    return DeviceHI(device.name, cycles, hi, vce, eol)
+    return DeviceHI(device.name, cycles, hi, vce, eol, threshold_pct=thr)
 
 
 # ---------------------------------------------------------------------------

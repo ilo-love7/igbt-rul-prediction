@@ -37,6 +37,11 @@ class DeviceRecord:
     name: str
     data: np.ndarray        # (n_samples, 4): time, VCE, IC, VGE
     cycles_to_failure: int  # N_f for this device
+    #: optional directly measured on-resistance per cycle.  The synthetic
+    #: generator does not need it (I_C is constant there), but the real NASA
+    #: files switch a varying current, so V_CE alone is confounded and the
+    #: health indicator must be built from R_on instead.
+    r_on: np.ndarray | None = None
 
     @property
     def n_samples(self) -> int:

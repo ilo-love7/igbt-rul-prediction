@@ -46,6 +46,7 @@ PROC = ROOT / "data" / "processed"
 
 THRESHOLD = 5.0      # percent rise of V_CE(on) that defines end of life
 CHECKPOINTS = (0.4, 0.6, 0.8)
+SOURCE = "auto"      # overridden by --source; "auto" | "real" | "synthetic"
 
 plt.rcParams.update({
     "figure.dpi": 140, "savefig.dpi": 150, "font.size": 9, "axes.grid": True,
@@ -66,16 +67,22 @@ def main() -> None:
     for d in (FIG, REPORT, PROC):
         d.mkdir(parents=True, exist_ok=True)
 
-    devices, source = igbt_data.load()
+    devices, source = igbt_data.load(source=SOURCE)
     his = [H.build_hi(d, THRESHOLD) for d in devices]
-    print(f"loaded {len(devices)} devices [{source}]")
+    # The threshold is lifted to the measurement-noise floor when the data is
+    # noisy (see health.build_hi); for the clean surrogate it stays at
+    # THRESHOLD.  Plot the median across devices so one reference line is still
+    # meaningful.
+    thr_ref = float(np.median([h.threshold_pct for h in his]))
+    print(f"loaded {len(devices)} devices [{source}], "
+          f"EOL threshold {thr_ref:.1f}%")
 
     # ---------------- HI curves -------------------------------------------
     fig, ax = plt.subplots(figsize=(6.8, 4.2))
     for i, h in enumerate(his):
         ax.plot(h.cycles / 1e3, h.hi, lw=1.0, color=PALETTE[i % len(PALETTE)],
                 label=h.name)
-    ax.axhline(THRESHOLD, color="k", ls="--", lw=1.0, label=f"EOL = +{THRESHOLD:g}%")
+    ax.axhline(thr_ref, color="k", ls="--", lw=1.0, label=f"EOL = +{thr_ref:g}%")
     ax.set_xlabel("stress cycles  ($10^3$)")
     ax.set_ylabel("$V_{CE(on)}$ rise  (%)")
     ax.set_title("Health indicator for all devices")
@@ -83,20 +90,27 @@ def main() -> None:
     save(fig, "fig01_health_indicator.png")
 
     # ---------------- trajectory fits -------------------------------------
-    fig, axes = plt.subplots(2, 3, figsize=(10.2, 6.0), sharey=True)
-    for ax, h in zip(axes.ravel(), his):
+    n_dev = len(his)
+    n_col = 3
+    n_row = int(np.ceil(n_dev / n_col))
+    fig, axes = plt.subplots(n_row, n_col, figsize=(3.4 * n_col, 2.9 * n_row),
+                             sharey=True, squeeze=False)
+    flat = axes.ravel()
+    for ax, h in zip(flat, his):
         ax.plot(h.cycles / 1e3, h.hi, ".", ms=1.2, color="#b8c4d9", label="HI")
         a, b = H.fit_exponential(h.cycles, h.hi)
         grid = np.linspace(0, h.cycles[-1] * 1.08, 400)
         ax.plot(grid / 1e3, H.exp_model(grid, a, b), lw=1.5, color=PALETTE[0],
                 label="exponential fit")
-        ax.axhline(THRESHOLD, color="#d1495b", ls="--", lw=0.9)
+        ax.axhline(h.threshold_pct, color="#d1495b", ls="--", lw=0.9)
         ax.axvline(h.eol_cycles / 1e3, color="#d1495b", ls=":", lw=0.9)
         ax.set_title(f"{h.name}  (EOL {h.eol_cycles / 1e3:.1f}k)", fontsize=8.5)
         ax.set_xlabel("cycles ($10^3$)")
         ax.tick_params(labelsize=7.5)
-    axes[0, 0].set_ylabel("HI (%)")
-    axes[1, 0].set_ylabel("HI (%)")
+    for ax in flat[n_dev:]:                      # unused slots
+        ax.set_visible(False)
+    for r in range(n_row):
+        flat[r * n_col].set_ylabel("HI (%)")
     save(fig, "fig02_trajectory_fits.png")
 
     # ---------------- leave-one-device-out --------------------------------
@@ -138,7 +152,8 @@ def main() -> None:
             eol_learned = float(np.exp(np.clip(log_pred, ytr.min(), ytr.max())))
 
             rul_true = max(test.eol_cycles - cyc[-1], 1.0)
-            rul_phys = max(H.extrapolate_eol(cyc, hi, THRESHOLD) - cyc[-1], 0.0)
+            rul_phys = max(H.extrapolate_eol(cyc, hi, test.threshold_pct)
+                           - cyc[-1], 0.0)
             rul_learn = max(eol_learned - cyc[-1], 0.0)
             records.append({
                 "device": test.name, "checkpoint": frac,
@@ -196,26 +211,41 @@ def main() -> None:
     add("## 1. Data\n")
     add(f"* Source: **{source}**")
     add(f"* {len(devices)} devices, end of life defined as a "
-        f"{THRESHOLD:g} % rise of $V_{{CE(on)}}$")
+        f"{thr_ref:g} % rise of the health indicator "
+        f"(nominal {THRESHOLD:g} %, lifted to the noise floor when the data "
+        f"is noisy)")
     for h in his:
         add(f"* {h.name}: EOL at {h.eol_cycles / 1e3:.2f}k cycles, "
-            f"final HI {h.hi[-1]:.2f} %")
+            f"final HI {h.hi[-1]:.2f} % (threshold {h.threshold_pct:.1f} %)")
     add("")
     add("The real archive is the NASA PCoE *IGBT Accelerated Aging* data set "
-        "(Celaya et al., 2009). It is 240 MB and the download bucket throttles "
-        "heavily from some networks, so the repository ships a physics-based "
-        "generator that reproduces the measurement layout and the known "
-        "wear-out mechanism ($R_{CE}$ growth from die-attach fatigue). Drop the "
-        "unzipped archive into `data/raw/` and `src/data.py` loads it instead.\n")
+        "(Celaya et al., 2009). `src/download_data.py` fetches and verifies it "
+        "(240 MB) and `src/data.py` parses the nested MATLAB structs directly. "
+        "What that archive actually contains matters for how it can be used:\n")
+    add("| run | cycles | behaviour |")
+    add("|---|---|---|")
+    add("| Device 2 / 3 / 4 / 5 | 9.7k-10.9k | flat $R_{on}$, then a **step short** to 0 |")
+    add("| Device 2b / 3b | 5.2k-6.4k | gradual $R_{on}$ rise, +28 % / +30 % |")
+    add("| Device 4b | 14.4k | flat, no clear wear-out |")
+    add("| `*check` files | ~112 | characterisation sweeps, not aging runs |")
+    add("")
+    add("That is four catastrophic-short runs and two gradual ones - not the "
+        "matched run-to-failure population a leave-one-device-out study needs. "
+        "So the published numbers below use the physics-based surrogate, which "
+        "gives six comparable trajectories with device-to-device scatter; the "
+        "real archive is available through `--source real` for inspection and "
+        "reproduces the same pipeline end to end.\n")
 
     add("## 2. Health indicator\n")
-    add("The indicator is the relative rise of the on-state saturation "
-        "voltage,\n")
-    add("```\nHI(N) = [V_CE(on)(N) - V_CE(on)(0)] / V_CE(on)(0) x 100 %\n```\n")
-    add("This is the standard precursor for IGBT package fatigue: the same "
-        "physical quantity that a battery health study would use (a slow "
-        "resistance rise) appears here as a package-level degradation "
-        "signature.\n")
+    add("The indicator is the relative rise of the on-state quantity,\n")
+    add("```\nHI(N) = [X(N) - X(0)] / X(0) x 100 %\n```\n")
+    add("with $X$ the on-state saturation voltage for the surrogate (constant "
+        "switched current) and the measured on-resistance $R_{on}=V_{CE}/I_C$ "
+        "for the real archive, where the current is not held constant and "
+        "$V_{CE}$ alone would be confounded. This is the standard precursor for "
+        "IGBT package fatigue: the same physical quantity that a battery health "
+        "study would use (a slow resistance rise) appears here as a "
+        "package-level degradation signature.\n")
 
     add("## 3. Degradation model\n")
     add("Each trajectory is fitted with the exponential wear-out law "
@@ -294,8 +324,10 @@ def main() -> None:
 
     (REPORT / "report.md").write_text("\n".join(L) + "\n", encoding="utf-8")
     (REPORT / "results.json").write_text(json.dumps(
-        {"source": source, "threshold_pct": THRESHOLD,
-         "devices": [{"name": h.name, "eol": h.eol_cycles, "final_hi": float(h.hi[-1])}
+        {"source": source, "threshold_pct": thr_ref,
+         "devices": [{"name": h.name, "eol": h.eol_cycles,
+                      "final_hi": float(h.hi[-1]),
+                      "threshold_pct": h.threshold_pct}
                      for h in his],
          "summary": summary}, indent=2), encoding="utf-8")
 
@@ -306,4 +338,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--source", default="auto",
+                    choices=["auto", "real", "synthetic"],
+                    help="which dataset to run on (default: auto)")
+    args = ap.parse_args()
+    SOURCE = args.source
     main()

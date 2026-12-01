@@ -5,32 +5,38 @@
     {
       "name": "Device_1",
       "eol": 11497.0,
-      "final_hi": 10.395989837213532
+      "final_hi": 10.395989837213532,
+      "threshold_pct": 5.0
     },
     {
       "name": "Device_2",
       "eol": 6499.0,
-      "final_hi": 24.778987990715542
+      "final_hi": 24.778987990715542,
+      "threshold_pct": 5.0
     },
     {
       "name": "Device_3",
       "eol": 9592.0,
-      "final_hi": 23.535095302345567
+      "final_hi": 23.535095302345567,
+      "threshold_pct": 5.0
     },
     {
       "name": "Device_4",
       "eol": 10462.0,
-      "final_hi": 11.806001163022026
+      "final_hi": 11.806001163022026,
+      "threshold_pct": 5.0
     },
     {
       "name": "Device_5",
       "eol": 13495.0,
-      "final_hi": 12.301277456878768
+      "final_hi": 12.301277456878768,
+      "threshold_pct": 5.0
     },
     {
       "name": "Device_6",
       "eol": 15206.0,
-      "final_hi": 10.421557579695872
+      "final_hi": 10.421557579695872,
+      "threshold_pct": 5.0
     }
   ],
   "summary": {

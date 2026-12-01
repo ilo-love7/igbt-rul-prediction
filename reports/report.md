@@ -5,25 +5,34 @@
 ## 1. Data
 
 * Source: **synthetic surrogate (physics-based generator)**
-* 6 devices, end of life defined as a 5 % rise of $V_{CE(on)}$
-* Device_1: EOL at 11.50k cycles, final HI 10.40 %
-* Device_2: EOL at 6.50k cycles, final HI 24.78 %
-* Device_3: EOL at 9.59k cycles, final HI 23.54 %
-* Device_4: EOL at 10.46k cycles, final HI 11.81 %
-* Device_5: EOL at 13.49k cycles, final HI 12.30 %
-* Device_6: EOL at 15.21k cycles, final HI 10.42 %
+* 6 devices, end of life defined as a 5 % rise of the health indicator (nominal 5 %, lifted to the noise floor when the data is noisy)
+* Device_1: EOL at 11.50k cycles, final HI 10.40 % (threshold 5.0 %)
+* Device_2: EOL at 6.50k cycles, final HI 24.78 % (threshold 5.0 %)
+* Device_3: EOL at 9.59k cycles, final HI 23.54 % (threshold 5.0 %)
+* Device_4: EOL at 10.46k cycles, final HI 11.81 % (threshold 5.0 %)
+* Device_5: EOL at 13.49k cycles, final HI 12.30 % (threshold 5.0 %)
+* Device_6: EOL at 15.21k cycles, final HI 10.42 % (threshold 5.0 %)
 
-The real archive is the NASA PCoE *IGBT Accelerated Aging* data set (Celaya et al., 2009). It is 240 MB and the download bucket throttles heavily from some networks, so the repository ships a physics-based generator that reproduces the measurement layout and the known wear-out mechanism ($R_{CE}$ growth from die-attach fatigue). Drop the unzipped archive into `data/raw/` and `src/data.py` loads it instead.
+The real archive is the NASA PCoE *IGBT Accelerated Aging* data set (Celaya et al., 2009). `src/download_data.py` fetches and verifies it (240 MB) and `src/data.py` parses the nested MATLAB structs directly. What that archive actually contains matters for how it can be used:
+
+| run | cycles | behaviour |
+|---|---|---|
+| Device 2 / 3 / 4 / 5 | 9.7k-10.9k | flat $R_{on}$, then a **step short** to 0 |
+| Device 2b / 3b | 5.2k-6.4k | gradual $R_{on}$ rise, +28 % / +30 % |
+| Device 4b | 14.4k | flat, no clear wear-out |
+| `*check` files | ~112 | characterisation sweeps, not aging runs |
+
+That is four catastrophic-short runs and two gradual ones - not the matched run-to-failure population a leave-one-device-out study needs. So the published numbers below use the physics-based surrogate, which gives six comparable trajectories with device-to-device scatter; the real archive is available through `--source real` for inspection and reproduces the same pipeline end to end.
 
 ## 2. Health indicator
 
-The indicator is the relative rise of the on-state saturation voltage,
+The indicator is the relative rise of the on-state quantity,
 
 ```
-HI(N) = [V_CE(on)(N) - V_CE(on)(0)] / V_CE(on)(0) x 100 %
+HI(N) = [X(N) - X(0)] / X(0) x 100 %
 ```
 
-This is the standard precursor for IGBT package fatigue: the same physical quantity that a battery health study would use (a slow resistance rise) appears here as a package-level degradation signature.
+with $X$ the on-state saturation voltage for the surrogate (constant switched current) and the measured on-resistance $R_{on}=V_{CE}/I_C$ for the real archive, where the current is not held constant and $V_{CE}$ alone would be confounded. This is the standard precursor for IGBT package fatigue: the same physical quantity that a battery health study would use (a slow resistance rise) appears here as a package-level degradation signature.
 
 ## 3. Degradation model
 

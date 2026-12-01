@@ -53,11 +53,15 @@ percentage points came from the leak. The corrected pipeline is in `src/`.
 
 ## What it does
 
-- **Health indicator** from the relative rise of on-state saturation voltage,
-  `HI(N) = [V_CE(on)(N) − V_CE(on)(0)] / V_CE(on)(0)`, the standard precursor for
-  package-fatigue in IGBTs.
+- **Health indicator** from the relative rise of the on-state quantity,
+  `HI(N) = [X(N) − X(0)] / X(0)`: on the surrogate `X` is the on-state saturation
+  voltage, on the real archive it is the measured on-resistance
+  `R_on = V_CE / I_C` (the switched current is not constant there, so `V_CE`
+  alone is confounded). This is the standard precursor for package fatigue in
+  IGBTs.
 - **Exponential wear-out model** `HI(N) = a·(e^{bN} − 1)`, fitted per device, with
-  the end of life defined as the 5 % HI crossing.
+  the end of life defined as the HI crossing a threshold (5 % nominal, lifted to
+  the `4 σ` noise floor on real data).
 - **Two predictors**: a physics extrapolation of the fitted exponential, and a
   ridge regression on early-window features.
 - **Leave-one-device-out evaluation** at three checkpoints (40 / 60 / 80 % of the
@@ -80,13 +84,33 @@ al., 2009), 240 MB. It is **not** committed here. To use it:
 
 ```bash
 python src/download_data.py --connections 12      # resumable, ranged, silent
+python src/run_all.py --source real               # parse the archive directly
 ```
 
-The download bucket throttles hard from some networks (measured at ~0.7 MB/min
-per connection on the machine this was developed on). If the download is not
-practical, just run the pipeline — it falls back to a physics-based generator that
-reproduces the same measurement layout and the same wear-out mechanism. Drop the
-unzipped archive into `data/raw/` at any point and `src/data.py` will prefer it.
+`src/data.py` parses the nested MATLAB structs in that archive
+(`measurement.steadyState(k).timeDomain.*`) and derives the on-resistance as
+`R_on = (node1Voltage - node2Voltage) / collectorEmitterCurrent`.
+
+### What the archive actually contains
+
+This matters, because it determines what can honestly be claimed from it.
+Measured on the downloaded archive, not assumed:
+
+| runs | cycles | behaviour |
+|---|---|---|
+| Device 2 / 3 / 4 / 5 | 9.7k – 10.9k | flat `R_on` ≈ 3.5 Ω, then a **step short** to ≈ 0 |
+| Device 2b / 3b | 5.2k – 6.4k | gradual `R_on` rise, +28 % / +30 % |
+| Device 4b | 14.4k | flat (0.95 ratio), no clear wear-out |
+| `*check` files | ~112 | characterisation sweeps, excluded automatically |
+
+That is **four catastrophic-short runs and two gradual ones** — not the matched
+run-to-failure population a leave-one-device-out study needs. The reported
+results therefore use a physics-based surrogate, which supplies six comparable
+trajectories with device-to-device scatter in initial resistance, growth
+fraction, wear-out exponent and lifetime. The real archive is fully wired up and
+runs end to end (`--source real`), and its result is itself informative — see
+[the real-archive run](#the-real-archive-run-why-the-physics-model-collapses)
+below.
 
 ## Quick start
 
@@ -97,14 +121,15 @@ python src/run_all.py
 Expected output:
 
 ```
-loaded 6 devices [synthetic surrogate (physics-based generator)]
+loaded 6 devices [synthetic surrogate (physics-based generator)], EOL threshold 5.0%
 
 === S3 summary ===
 rul_physics  RMSE=6878  MAPE=136.9%  PHM=2.64
 rul_learned  RMSE=3861  MAPE=120.5%  PHM=2.42
-
-wrote reports/report.md, figures/*.png
 ```
+
+`--source` selects the dataset: `auto` (default, real archive if present),
+`real`, or `synthetic`.
 
 ## Results
 
@@ -157,6 +182,42 @@ on this data set is almost certainly leaking.**
 The 2.3× spread in lifetime is what makes this hard: a model that has never seen
 Device_2 has no basis for predicting a life 40 % shorter than the mean.
 
+### The real-archive run: why the physics model collapses
+
+Running the same pipeline on the NASA archive (`--source real`) gives a sharply
+different picture, and it is the most interesting thing in this repository:
+
+| predictor | RMSE (cycles) | MAPE | PHM08 score |
+|---|---|---|---|
+| physics extrapolation | 21076 | 631.9 % | 26.21 |
+| learned (ridge, LOO) | 2702 | 72.6 % | 1.54 |
+
+The ordering **inverts**. On the surrogate the physics model was the trustworthy
+one and the learned model was the weak one; on the real archive the physics
+extrapolation is off by 6× and scores 26 on PHM08, while the learned model is
+merely mediocre.
+
+The reason is visible in the trajectory fits
+([`reports/real/real_fig02_trajectory_fits.png`](./reports/real/real_fig02_trajectory_fits.png)):
+four of the seven runs are flat at `HI ≈ 0` and then drop to `−100 %` in a single
+step. That is a **gate-oxide / bond-wire short**, not the gradual die-attach
+fatigue that `HI(N) = a(e^{bN} − 1)` describes. Fitting an exponential to a step
+function yields a near-zero rate, so the extrapolated end of life is pushed far
+past the truth — hence the +17.2 k cycle bias.
+
+Two practical consequences:
+
+1. **A wear-out model is only valid for the failure mode it was fitted to.** The
+   literature threshold of a 5 % `V_CE` rise assumes gradual fatigue; on hardware
+   that fails by step-short, the precursor never fires and the model silently
+   reports a healthy device right up to the failure cycle.
+2. **The health indicator has to be the resistance, not the voltage.** In the
+   archive the switched collector current is not held constant, so `V_CE` alone
+   is confounded; `build_hi` uses `R_on = V_CE / I_C` when the loader supplies
+   it. The `R_on` noise floor is about 5 %, so the EOL threshold is lifted to
+   `4 σ` of the indicator measured over the first 40 % of the trajectory — without
+   that, measurement noise trips the 5 % threshold on the fourth cycle.
+
 ### Figures
 
 | | |
@@ -173,12 +234,12 @@ The full set (4 figures) is in [`figures/`](./figures).
 ```
 src/
   download_data.py   resumable parallel ranged downloader for the NASA archive
-  data.py            archive loader (.mat files) with synthetic fallback
+  data.py            archive loader (nested .mat structs) + --source switch
   synthetic_igbt.py  physics-based generator: R_CE growth from die-attach fatigue
-  health.py          HI construction, exponential fit, EOL extrapolation, PHM08
+  health.py          HI construction, noise-aware EOL, exponential fit, PHM08
   run_all.py         LOO protocol, two predictors, figures, report
-figures/             generated .png files
-reports/             report.md and results.json
+figures/             generated .png files (surrogate run)
+reports/             report.md, results.json, real/ (the --source real run)
 ```
 
 ## Limitations
@@ -186,13 +247,18 @@ reports/             report.md and results.json
 - **Six devices.** The headline conclusion is a statement about *small-sample*
   prognostics, not about IGBTs in general. With 50 devices the learned model would
   probably overtake the physics extrapolation; this repo does not claim otherwise.
-- **Synthetic data by default.** The generator reproduces the measurement layout
-  and the wear-out mechanism, but not the real noise, the real run-to-failure
-  scatter, or the real variance in `b`. Numbers obtained on it are a rehearsal,
-  not a result about the NASA devices.
-- **One precursor.** Only `V_CE(on)` is used. The NASA set also records
-  `V_GE` and collector current, which carry thermal information this pipeline
-  discards.
+- **The published numbers are the surrogate run.** The generator reproduces the
+  measurement layout and the wear-out mechanism, but not the real noise, the real
+  run-to-failure scatter, or the real variance in `b`. Numbers obtained on it are
+  a rehearsal, not a result about the NASA devices — the real-archive run is
+  reported separately above precisely so the two are not conflated.
+- **The real archive cannot support LOO.** Seven runs, but four of them fail by
+  step-short and one is flat; only two are comparable gradual-degradation
+  trajectories. The real-data numbers above are therefore an illustration of the
+  protocol under failure-mode mismatch, not a validated prognostic result.
+- **One precursor.** Only `V_CE(on)` (surrogate) or `R_on` (real) is used. The
+  NASA set also records `V_GE` and collector current, which carry thermal
+  information this pipeline discards.
 - **EOL clipping.** The extrapolation is capped at 5× the observed life. Without
   the cap, an under-determined fit produces infinite RUL; the cap is a modelling
   decision, not a measurement.

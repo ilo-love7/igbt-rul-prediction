@@ -1,0 +1,62 @@
+{
+  "source": "NASA PCoE IGBT Accelerated Aging (7 aging runs)",
+  "threshold_pct": 48.81156163286289,
+  "devices": [
+    {
+      "name": "Device_2",
+      "eol": 10860.0,
+      "final_hi": -100.42653766342178,
+      "threshold_pct": 46.38701295050909
+    },
+    {
+      "name": "Device_2b",
+      "eol": 6324.0,
+      "final_hi": 344.08576549437834,
+      "threshold_pct": 73.33870784540973
+    },
+    {
+      "name": "Device_3",
+      "eol": 9714.0,
+      "final_hi": -99.28806848477494,
+      "threshold_pct": 43.4974127406319
+    },
+    {
+      "name": "Device_3b",
+      "eol": 5163.0,
+      "final_hi": 297.43553880673966,
+      "threshold_pct": 85.32473200788131
+    },
+    {
+      "name": "Device_4",
+      "eol": 10650.0,
+      "final_hi": -100.03319705640348,
+      "threshold_pct": 48.81156163286289
+    },
+    {
+      "name": "Device_4b",
+      "eol": 14412.0,
+      "final_hi": -99.20288730403499,
+      "threshold_pct": 31.84397962645533
+    },
+    {
+      "name": "Device_5",
+      "eol": 10417.0,
+      "final_hi": -98.81036951687186,
+      "threshold_pct": 49.10956401004954
+    }
+  ],
+  "summary": {
+    "rul_physics": {
+      "rmse": 21075.776179991877,
+      "mape_pct": 631.9244371452326,
+      "phm_score": 26.21136704051008,
+      "bias": 17209.804978894215
+    },
+    "rul_learned": {
+      "rmse": 2701.9216601586177,
+      "mape_pct": 72.59393866564606,
+      "phm_score": 1.537586550036097,
+      "bias": 321.14326509004457
+    }
+  }
+}
