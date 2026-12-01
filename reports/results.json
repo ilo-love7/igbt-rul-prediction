@@ -39,6 +39,75 @@
       "threshold_pct": 5.0
     }
   ],
+  "gate": {
+    "window": 101,
+    "drop_pct": 50.0,
+    "min_run": 20,
+    "cohort": {
+      "tp": 12,
+      "fn": 0,
+      "fp": 0,
+      "tn": 18,
+      "n_step": 12,
+      "n_other": 18
+    },
+    "cohort_naive_last_value": {
+      "tp": 12,
+      "fp": 3,
+      "n_step": 12,
+      "n_other": 18
+    },
+    "archive": [
+      {
+        "device": "Device_1",
+        "truth": "?",
+        "flagged": false,
+        "onset_frac": null,
+        "depth_pct": null,
+        "n": 20639
+      },
+      {
+        "device": "Device_2",
+        "truth": "step",
+        "flagged": false,
+        "onset_frac": null,
+        "depth_pct": null,
+        "n": 21381
+      },
+      {
+        "device": "Device_3",
+        "truth": "step",
+        "flagged": false,
+        "onset_frac": null,
+        "depth_pct": null,
+        "n": 20382
+      },
+      {
+        "device": "Device_4",
+        "truth": "step",
+        "flagged": false,
+        "onset_frac": null,
+        "depth_pct": null,
+        "n": 18730
+      },
+      {
+        "device": "Device_5",
+        "truth": "step",
+        "flagged": false,
+        "onset_frac": null,
+        "depth_pct": null,
+        "n": 20723
+      },
+      {
+        "device": "Device_6",
+        "truth": "?",
+        "flagged": false,
+        "onset_frac": null,
+        "depth_pct": null,
+        "n": 21135
+      }
+    ]
+  },
   "summary": {
     "rul_physics": {
       "rmse": 6878.482357405078,

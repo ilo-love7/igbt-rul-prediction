@@ -204,3 +204,63 @@ def noise_floor_vs_window(r_on, threshold_pct: float = 5.0,
         "ref": ref,
         "resolvable": bool(sig and sig[-1] <= threshold_pct / 4.0),
     }
+
+
+# ---------------------------------------------------------------------------
+# Failure-mode gate
+# ---------------------------------------------------------------------------
+#: default operating point, chosen by the sweep in ``run_all.gate_sweep``
+GATE_WINDOW = 101
+GATE_DROP_PCT = 50.0
+GATE_MIN_RUN = 20
+
+
+def collapse_gate(hi, window: int = GATE_WINDOW, drop_pct: float = GATE_DROP_PCT,
+                  min_run: int = GATE_MIN_RUN) -> dict:
+    """Sustained-collapse gate: has this device shorted out?
+
+    The health indicator is a *rise* of the on-state quantity, so a step-short
+    appears as a large **negative** excursion.  Three conditions have to hold
+    before the gate fires, and each one rules out a specific failure of a
+    simpler rule:
+
+    ``window``
+        The comparison is made on a rolling **median**, not on individual
+        samples.  The NASA archive carries 14-24 % noise on ``R_on``, so a
+        single-sample test fires on noise (measured: every device trips within
+        the first 8 % of its record at window 51).
+    ``drop_pct``
+        The median has to sit at least this far below the initial value.  A
+        threshold near the noise floor cannot work: at -30 % the gradual devices
+        trip too, because their transient dips reach that far.
+    ``min_run``
+        It has to *stay* there for this many consecutive cycles.  This is the
+        condition that separates a real short from ``Device 4b``'s single-sample
+        -99 % glitch, which a "look at the last value" rule would misfile as a
+        step-short.
+
+    Returns a dict with ``flagged``, ``onset`` (first index of the sustained
+    run, or ``None``), ``onset_frac`` (position in the record, 0-1),
+    ``depth_pct`` (median of the flagged run) and ``smoothed`` (the rolling
+    median, so callers can plot exactly what the gate saw).
+    """
+    y = np.asarray(hi, dtype=float)
+    out = {"flagged": False, "onset": None, "onset_frac": None,
+           "depth_pct": float("nan"), "smoothed": y, "window": int(window),
+           "drop_pct": float(drop_pct), "min_run": int(min_run)}
+    if len(y) < max(window, min_run) + 2:
+        return out
+
+    sm = _rolling_median(y, window)
+    below = sm <= -abs(drop_pct)
+    run = 0
+    for i, b in enumerate(below):
+        run = run + 1 if b else 0
+        if run >= min_run:
+            onset = i - run + 1
+            out.update(flagged=True, onset=int(onset),
+                       onset_frac=float(onset / max(len(y) - 1, 1)),
+                       depth_pct=float(np.median(sm[onset:i + 1])))
+            break
+    out["smoothed"] = sm
+    return out

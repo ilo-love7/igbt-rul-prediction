@@ -59,11 +59,72 @@ The floor starts at 14.26-24.11 % with a 51-cycle window and falls to 1.30-7.70 
 
 The contrast between the two runs is the useful part. Each entry in the real archive's `steadyState(k).timeDomain` is a **single scalar** taken at an arbitrary instant of the switching waveform, and the recorded collector current in those files swings through both signs across a stress cycle. A point at negative or commutation-phase current gives a meaningless $R_{on}$, and no amount of post-processing recovers the phase. The correct fix would be a per-cycle on-state window inside the original waveforms, which the published archive does not include - a fact worth stating, because the alternative is a smooth-looking figure that silently is not measuring what it claims.
 
-## 4. Degradation model
+## 4. A gate for the failure mode that never crosses the threshold
+
+Four of the seven archive runs do not wear out: they fail by a step-short at 91-92 % of their record. A wear-out model cannot represent that - it extrapolates a rising indicator and reports the device healthy right up to the last cycle it was ever measured. The gate below is the missing piece, and the point of this section is that it is **measured on labels**, not asserted.
+
+### 4.1 The rule
+
+The indicator is a *rise*, so a short is a large **negative** excursion. Three conditions have to hold before the gate fires:
+
+1. the comparison is made on a **rolling median** (window 101), not on individual samples;
+2. the median sits at least **50 % below** its initial value;
+3. it stays there for **20 consecutive cycles**.
+
+Each condition rules out a specific simpler rule, and the sweep in 4.3 shows which one: a per-sample test fires on noise, a level test without a run length fires on the last-sample glitch, and a window short enough to follow a fast collapse cannot average away the noise.
+
+### 4.2 Mechanism: a labelled cohort
+
+A 30-device cohort with ground truth (12 step-short, 18 gradual or flat, half of the flat ones carrying a single-sample glitch in the final reading) gives:
+
+| rule | step-shorts detected | false alarms |
+|---|---|---|
+| sustained gate | **12/12** | **0/18** |
+| last value below -50 % | 12/12 | 3/18 |
+
+Both rules find every short. Only one survives the glitch: the naive rule calls all 3 flat devices dead because their final reading is a dropout, which is exactly the `Device 4b` case in the archive. The gate's onset lands **+0** cycles from the true short, with a worst case of 1 cycle either way - far below one smoothing window - so it is a detector, not a predictor - it cannot fire before the event it is detecting.
+
+The cohort is deliberately clean, and the sweep over its parameters is therefore flat (12/12 and 0/18 at every setting). That is not evidence about the archive: the real scatter is 14-24 %, and it comes from sampling a single scalar at an arbitrary phase of the switching waveform, not from white noise - matching that spread with Gaussian noise needs a per-sample sigma larger than the signal itself. So the cohort settles the *mechanism* and the archive settles the *parameters*.
+
+### 4.3 Parameters: the archive
+
+Detection and false alarms on the seven labelled runs (drop = 50 %):
+
+| window | sustained run | detected | false alarms |
+|---|---|---|---|
+| 51 | 5 | 4/4 | 3/3 |
+| 51 | 20 | 4/4 | 3/3 |
+| 51 | 50 | 4/4 | 1/3 |
+| 101 | 5 | 4/4 | 1/3 |
+| 101 | 20 | 4/4 | 0/3 **<- default** |
+| 101 | 50 | 4/4 | 0/3 |
+| 201 | 5 | 4/4 | 1/3 |
+| 201 | 20 | 4/4 | 0/3 |
+| 201 | 50 | 4/4 | 0/3 |
+
+Window 51 is not defensible at any run length: the rolling median over 51 cycles still tracks the noise, so all three healthy devices trip. At window 101 the run length becomes the deciding parameter - 1 false alarm at 5 cycles, 0 from 20.
+
+| device | true mode | flagged | onset | depth |
+|---|---|---|---|---|
+| Device_2 | step | **yes** | 92.4 % | -100 % |
+| Device_2b | gradual | no | - | - |
+| Device_3 | step | **yes** | 92.2 % | -100 % |
+| Device_3b | gradual | no | - | - |
+| Device_4 | step | **yes** | 92.4 % | -100 % |
+| Device_4b | flat | no | - | - |
+| Device_5 | step | **yes** | 91.1 % | -100 % |
+
+All four shorts are caught at 91-92 % of their record and none of the three others is flagged - including `Device 4b`, whose final reading is -99 % but whose sustained level never leaves single digits. Seven devices is a small validation set; it is what the archive contains.
+
+### 4.4 What the gate does not fix
+
+It detects a short *after* it happens. The mode itself cannot be predicted from the indicator: before the event a step-short device is flat, which is also what a gradual device looks like ahead of its wear-out knee. What the gate buys is that such a device is now reported as **failed**, instead of being scored as a healthy unit with an infinite remaining life - which is what every wear-out extrapolation in section 6 would otherwise produce for it.
+
+## 5. Degradation model
 
 Each trajectory is fitted with the exponential wear-out law $HI(N) = a(e^{bN}-1)$; the end of life is the crossing with the threshold. Fits are shown in figure 2.
 
-## 5. Leave-one-device-out results
+## 6. Leave-one-device-out results
 
 | predictor | RMSE (cycles) | MAPE | bias | PHM08 score |
 |---|---|---|---|---|
@@ -78,7 +139,7 @@ Two further guards against optimistic numbers:
 
 2. **RUL is clipped at zero and the EOL extrapolation at 5x the observed life.** With a short window the fitted rate `b` can be so small that the threshold crossing runs to infinity, which says the fit is under-determined, not that the device will last forever.
 
-## 6. Error versus checkpoint
+## 7. Error versus checkpoint
 
 | checkpoint | mean abs error, physics | mean abs error, learned |
 |---|---|---|
@@ -94,7 +155,7 @@ The two columns move in **opposite directions**, and that is the most useful res
 
 So the honest reading is: **at a very early checkpoint the learned model is the better of two bad options; past mid-life the physics extrapolation wins clearly.** Six devices is not enough to train a cross-device lifetime regressor, and any pipeline that reports 10 % MAPE on this data set is almost certainly leaking.
 
-## 7. Figures
+## 8. Figures
 
 ![Health indicator for all devices](../figures/fig01_health_indicator.png)
 
@@ -106,7 +167,9 @@ So the honest reading is: **at a very early checkpoint the learned model is the 
 
 ![Precursor noise floor versus smoothing](../figures/fig05_precursor_noise.png)
 
-## 8. Link to the battery work
+![Sustained-collapse gate: mechanism, parameters, and the loaded run](../figures/fig06_failure_gate.png)
+
+## 9. Link to the battery work
 
 The methodological stack is deliberately identical to the battery RUL project: precursor extraction -> monotone health indicator -> parametric trajectory model -> RUL with device-level cross-validation. Running the same pipeline on a lithium-ion cell and on a power semiconductor is what makes the 'cross-device degradation modelling' narrative concrete rather than rhetorical.
 

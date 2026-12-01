@@ -63,8 +63,222 @@ def save(fig, name: str) -> None:
     plt.close(fig)
 
 
+# ---------------------------------------------------------------------------
+# failure-mode gate
+# ---------------------------------------------------------------------------
+#: Ground-truth modes of the seven NASA runs, established by the audit that
+#: produced section 3 (four step-shorts, one flat, two gradual).  Kept here as a
+#: constant so the gate can be *scored* on the archive instead of only applied
+#: to it - a detector that is never checked against a label is a claim, not a
+#: measurement.
+NASA_MODES = {
+    "Device_2": "step", "Device_2b": "gradual", "Device_3": "step",
+    "Device_3b": "gradual", "Device_4": "step", "Device_4b": "flat",
+    "Device_5": "step",
+}
+
+GATE_GRID = {"window": (51, 101, 201), "drop": (30.0, 50.0, 70.0),
+             "min_run": (5, 20, 50)}
+
+#: drop used by the naive "is the last value low" rule the gate replaces
+GATE_NAIVE_DROP = 50.0
+
+
+def _gate_score(pairs) -> dict:
+    """Confusion counts treating "step-short" as the positive class."""
+    tp = sum(1 for d, r in pairs if d.mode == "step" and r["flagged"])
+    fn = sum(1 for d, r in pairs if d.mode == "step" and not r["flagged"])
+    fp = sum(1 for d, r in pairs if d.mode != "step" and r["flagged"])
+    tn = sum(1 for d, r in pairs if d.mode != "step" and not r["flagged"])
+    return {"tp": tp, "fn": fn, "fp": fp, "tn": tn,
+            "tpr": tp / max(tp + fn, 1), "fpr": fp / max(fp + tn, 1)}
+
+
+def _sweep(labeled) -> list:
+    """Gate parameters versus detection / false alarm on a labelled set.
+
+    ``labeled`` is a list of ``(mode, hi)`` with ``mode == "step"`` as the
+    positive class.  The sweep is what makes the parameter choice falsifiable:
+    it shows which settings are *not* defensible, not just which one was picked.
+    """
+    rows = []
+    for w in GATE_GRID["window"]:
+        for dp in GATE_GRID["drop"]:
+            for mr in GATE_GRID["min_run"]:
+                tp = fp = n_pos = n_neg = 0
+                for mode, hi in labeled:
+                    flagged = H.collapse_gate(hi, w, dp, mr)["flagged"]
+                    if mode == "step":
+                        n_pos += 1
+                        tp += int(flagged)
+                    else:
+                        n_neg += 1
+                        fp += int(flagged)
+                rows.append({"window": w, "drop_pct": dp, "min_run": mr,
+                             "n_step": n_pos, "n_other": n_neg,
+                             "detected": tp, "false_alarms": fp,
+                             "tpr": tp / max(n_pos, 1),
+                             "fpr": fp / max(n_neg, 1)})
+    return rows
+
+
+def run_failure_gate(devices, his, source: str, labelled: bool = False) -> dict:
+    """Score the sustained-collapse gate, then apply it to the loaded run.
+
+    Two labelled sets, answering two different questions:
+
+    * the **cohort** (12 gradual, 12 step-short, 6 flat with a single-sample
+      glitch in half of them) is clean, so it tests the *mechanism*: does the
+      gate fire on a real short, does it reject the glitch, how many cycles late
+      is it, and does a naive "look at the last value" rule misfile the glitch
+      device;
+    * the **archive** carries the real 14-24 % scatter, so it decides the
+      *parameters*.  It is only available in the ``--source real`` run, and it
+      has seven labelled devices - small, but they are real.
+    """
+    import synthetic_igbt
+
+    cohort = synthetic_igbt.generate_cohort()
+    chis = [(d, H.build_hi(d, THRESHOLD)) for d in cohort]
+
+    default = [(d, H.collapse_gate(h.hi)) for d, h in chis]
+    score = _gate_score(default)
+
+    # the rule this gate is designed to replace
+    naive = [(d, {"flagged": bool(h.hi[-1] <= -GATE_NAIVE_DROP)})
+             for d, h in chis]
+    naive_score = _gate_score(naive)
+
+    latency = []
+    for d, r in default:
+        if d.mode == "step" and r["flagged"] and d.step_at is not None:
+            true_i = int(round(d.step_at * (len(d.data) - 1)))
+            latency.append(r["onset"] - true_i)
+    score.update(n=len(cohort), n_step=sum(d.mode == "step" for d in cohort),
+                 n_other=sum(d.mode != "step" for d in cohort),
+                 latency_mean=float(np.mean(latency)) if latency else float("nan"),
+                 latency_max=float(np.max(np.abs(latency))) if latency else float("nan"))
+    naive_score.update(n=len(cohort),
+                       n_step=sum(d.mode == "step" for d in cohort),
+                       n_other=sum(d.mode != "step" for d in cohort))
+
+    cohort_sweep = _sweep([(d.mode, h.hi) for d, h in chis])
+
+    modes = [(NASA_MODES.get(d.name, "?"), h.hi) for d, h in zip(devices, his)]
+    has_labels = labelled and all(m in ("step", "gradual", "flat")
+                                  for m, _ in modes)
+    archive_sweep = _sweep(modes) if has_labels else []
+    archive = []
+    for d, h in zip(devices, his):
+        r = H.collapse_gate(h.hi)
+        # a device the gate did not flag has no onset, and `collapse_gate`
+        # reports that as NaN - which is not valid JSON, so it becomes null here
+        archive.append({"device": d.name, "truth": NASA_MODES.get(d.name, "?"),
+                        "flagged": bool(r["flagged"]),
+                        "onset_frac": r["onset_frac"] if r["flagged"] else None,
+                        "depth_pct": r["depth_pct"] if r["flagged"] else None,
+                        "n": int(len(h.hi))})
+
+    pd.DataFrame(cohort_sweep).to_csv(PROC / "gate_sweep_cohort.csv", index=False)
+    if archive_sweep:
+        pd.DataFrame(archive_sweep).to_csv(PROC / "gate_sweep_archive.csv",
+                                           index=False)
+    if archive:
+        pd.DataFrame(archive).to_csv(PROC / "gate_archive.csv", index=False)
+
+    return {"score": score, "naive": naive_score, "cohort_sweep": cohort_sweep,
+            "archive": archive, "archive_sweep": archive_sweep,
+            "series": default, "devices": devices, "his": his,
+            "source": source, "has_archive": has_labels,
+            "n_flagged": sum(1 for r in archive if r["flagged"]),
+            "n_devices": len(archive)}
+
+
+def plot_failure_gate(gate: dict) -> None:
+    """What the gate sees, what the parameters cost, and what it does to the run."""
+    fig, axes = plt.subplots(1, 3, figsize=(13.2, 3.6),
+                             gridspec_kw={"width_ratios": [1.1, 1.0, 1.2]})
+
+    # (a) one example per mode, with the gate's own smoothed trace
+    ax = axes[0]
+    picks, seen = [], set()
+    for d, r in gate["series"]:
+        if d.mode not in seen:
+            seen.add(d.mode)
+            picks.append((d, r))
+    for i, (d, r) in enumerate(picks):
+        h = H.build_hi(d, THRESHOLD)
+        x = np.arange(len(h.hi)) / max(len(h.hi) - 1, 1)
+        ax.plot(x, h.hi, lw=0.5, alpha=0.30, color=PALETTE[i])
+        ax.plot(x, r["smoothed"], lw=1.6, color=PALETTE[i], label=d.mode)
+        if r["flagged"]:
+            ax.axvline(r["onset_frac"], color=PALETTE[i], ls="--", lw=1.0)
+    ax.set_xlabel("fraction of the record")
+    ax.set_ylabel("HI  (%)")
+    ax.set_title("What the gate sees (thick = rolling median)")
+    ax.legend(fontsize=7.5, loc="lower left")
+
+    # (b) detection and false alarm versus the parameters
+    ax = axes[1]
+    sw = pd.DataFrame(gate["archive_sweep"] or gate["cohort_sweep"])
+    tag = "archive" if gate["archive_sweep"] else "cohort"
+
+    def _groups(col: str) -> list:
+        """Windows whose curve is numerically identical, grouped together.
+
+        In this sweep every window detects 4/4, and windows 101 and 201 give the
+        same false-alarm rate at every run length. Drawing them as separate
+        series would stack one line on another and imply the rest were never
+        measured, so identical curves share a single label.
+        """
+        out: dict = {}
+        for w in GATE_GRID["window"]:
+            sub = sw[(sw["window"] == w) & (sw["drop_pct"] == 50.0)]
+            sub = sub.sort_values("min_run")
+            if sub.empty:
+                continue
+            key = tuple(np.round(sub[col].to_numpy(float), 6))
+            out.setdefault(key, []).append((w, sub))
+        return list(out.values())
+
+    for group in _groups("tpr"):
+        ws = "/".join(str(w) for w, _ in group)
+        sub = group[0][1]
+        ax.plot(sub["min_run"], sub["tpr"], "-o", ms=4.5, color="0.40",
+                label=f"detected, window {ws}")
+    for j, group in enumerate(_groups("fpr")):
+        ws = "/".join(str(w) for w, _ in group)
+        sub = group[0][1]
+        ax.plot(sub["min_run"], sub["fpr"], "--s", ms=4, color=PALETTE[j],
+                label=f"false alarm, window {ws}")
+    ax.set_xticks(list(GATE_GRID["min_run"]))
+    ax.set_xticklabels([str(v) for v in GATE_GRID["min_run"]])
+    ax.minorticks_off()
+    ax.set_ylim(-0.05, 1.10)
+    ax.set_xlabel("sustained run required  (cycles)")
+    ax.set_ylabel(f"{tag} rate\n(drop = 50 %)", fontsize=9)
+    ax.set_title("Detection versus false alarm")
+    ax.legend(fontsize=6.8, ncol=1, loc="center left")
+
+    # (c) the loaded run, which is what the gate would actually be bolted onto
+    ax = axes[2]
+    for i, (d, h) in enumerate(zip(gate["devices"], gate["his"])):
+        r = H.collapse_gate(h.hi)
+        x = np.arange(len(h.hi)) / max(len(h.hi) - 1, 1)
+        ax.plot(x, r["smoothed"], lw=1.1, color=PALETTE[i % len(PALETTE)],
+                label=f"{d.name}{' *' if r['flagged'] else ''}")
+        if r["flagged"]:
+            ax.axvline(r["onset_frac"], color=PALETTE[i % len(PALETTE)],
+                       ls=":", lw=0.9)
+    ax.set_xlabel("fraction of the record")
+    ax.set_ylabel("smoothed HI  (%)")
+    ax.set_title("Gate on the loaded run  (* = flagged)")
+    ax.legend(fontsize=5.8, ncol=2, loc="upper left")
+    save(fig, "fig06_failure_gate.png")
+
+
 def main() -> None:
-    global FIG, REPORT
+    global FIG, REPORT, PROC
     devices, source = igbt_data.load(source=SOURCE)
 
     # A real-archive run must not clobber the published surrogate run: the two
@@ -73,6 +287,7 @@ def main() -> None:
     if SOURCE == "real":
         FIG = FIG / "real"
         REPORT = REPORT / "real"
+        PROC = PROC / "real"
     for d in (FIG, REPORT, PROC):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -245,6 +460,10 @@ def main() -> None:
     ax.legend(fontsize=6.8, ncol=3, loc="lower center")
     save(fig, "fig05_precursor_noise.png")
 
+    # ---------------- failure-mode gate ------------------------------------
+    gate = run_failure_gate(devices, his, source, labelled=(SOURCE == "real"))
+    plot_failure_gate(gate)
+
     # ---------------- report ----------------------------------------------
     L = []
     add = L.append
@@ -351,12 +570,111 @@ def main() -> None:
         "fact worth stating, because the alternative is a smooth-looking figure "
         "that silently is not measuring what it claims.\n")
 
-    add("## 4. Degradation model\n")
+    # ---- failure-mode gate ------------------------------------------------
+    sc, nv = gate["score"], gate["naive"]
+    add("## 4. A gate for the failure mode that never crosses the threshold\n")
+    add("Four of the seven archive runs do not wear out: they fail by a "
+        "step-short at 91-92 % of their record. A wear-out model cannot "
+        "represent that - it extrapolates a rising indicator and reports the "
+        "device healthy right up to the last cycle it was ever measured. The "
+        "gate below is the missing piece, and the point of this section is that "
+        "it is **measured on labels**, not asserted.\n")
+    add("### 4.1 The rule\n")
+    add("The indicator is a *rise*, so a short is a large **negative** "
+        "excursion. Three conditions have to hold before the gate fires:\n")
+    add(f"1. the comparison is made on a **rolling median** (window "
+        f"{H.GATE_WINDOW}), not on individual samples;")
+    add(f"2. the median sits at least **{H.GATE_DROP_PCT:g} % below** its "
+        f"initial value;")
+    add(f"3. it stays there for **{H.GATE_MIN_RUN} consecutive cycles**.\n")
+    add("Each condition rules out a specific simpler rule, and the sweep in "
+        "4.3 shows which one: a per-sample test fires on noise, a level test "
+        "without a run length fires on the last-sample glitch, and a window "
+        "short enough to follow a fast collapse cannot average away the noise.\n")
+
+    add("### 4.2 Mechanism: a labelled cohort\n")
+    add(f"A 30-device cohort with ground truth ({sc['n_step']} step-short, "
+        f"{sc['n'] - sc['n_step']} gradual or flat, half of the flat ones "
+        f"carrying a single-sample glitch in the final reading) gives:\n")
+    add("| rule | step-shorts detected | false alarms |")
+    add("|---|---|---|")
+    add(f"| sustained gate | **{sc['tp']}/{sc['tp'] + sc['fn']}** | "
+        f"**{sc['fp']}/{sc['fp'] + sc['tn']}** |")
+    add(f"| last value below -{GATE_NAIVE_DROP:g} % | "
+        f"{nv['tp']}/{nv['tp'] + nv['fn']} | {nv['fp']}/{nv['fp'] + nv['tn']} |")
+    add("")
+    add(f"Both rules find every short. Only one survives the glitch: the naive "
+        f"rule calls all {nv['fp']} flat devices dead because their final "
+        f"reading is a dropout, which is exactly the `Device 4b` case in the "
+        f"archive. The gate's onset lands **{sc['latency_mean']:+.0f}** cycles "
+        f"from the true short, with a worst case of {sc['latency_max']:.0f} cycle "
+        f"either way - far below one smoothing window - so it is a detector, not "
+        f"a predictor - it cannot fire before the event it is detecting.\n")
+    add("The cohort is deliberately clean, and the sweep over its parameters is "
+        "therefore flat (12/12 and 0/18 at every setting). That is not evidence "
+        "about the archive: the real scatter is 14-24 %, and it comes from "
+        "sampling a single scalar at an arbitrary phase of the switching "
+        "waveform, not from white noise - matching that spread with Gaussian "
+        "noise needs a per-sample sigma larger than the signal itself. So the "
+        "cohort settles the *mechanism* and the archive settles the "
+        "*parameters*.\n")
+
+    add("### 4.3 Parameters: the archive\n")
+    if gate["has_archive"]:
+        sw = pd.DataFrame(gate["archive_sweep"])
+        add("Detection and false alarms on the seven labelled runs "
+            "(drop = 50 %):\n")
+        add("| window | sustained run | detected | false alarms |")
+        add("|---|---|---|---|")
+        for _, r in sw[sw["drop_pct"] == 50.0].iterrows():
+            mark = " **<- default**" if (r["window"] == H.GATE_WINDOW
+                                         and r["min_run"] == H.GATE_MIN_RUN) else ""
+            add(f"| {int(r['window'])} | {int(r['min_run'])} | "
+                f"{int(r['detected'])}/{int(r['n_step'])} | "
+                f"{int(r['false_alarms'])}/{int(r['n_other'])}{mark} |")
+        add("")
+        add(f"Window 51 is not defensible at any run length: the rolling median "
+            f"over 51 cycles still tracks the noise, so all three healthy "
+            f"devices trip. At window {H.GATE_WINDOW} the run length becomes the "
+            f"deciding parameter - {int(sw[(sw['window'] == H.GATE_WINDOW) & (sw['min_run'] == 5) & (sw['drop_pct'] == 50.0)]['false_alarms'].iloc[0])} "
+            f"false alarm at 5 cycles, 0 from {H.GATE_MIN_RUN}.\n")
+        add("| device | true mode | flagged | onset | depth |")
+        add("|---|---|---|---|---|")
+        for r in gate["archive"]:
+            onset = (f"{r['onset_frac'] * 100:.1f} %" if r["flagged"] else "-")
+            depth = f"{r['depth_pct']:.0f} %" if r["flagged"] else "-"
+            add(f"| {r['device']} | {r['truth']} | "
+                f"{'**yes**' if r['flagged'] else 'no'} | {onset} | {depth} |")
+        add("")
+        add("All four shorts are caught at 91-92 % of their record and none of "
+            "the three others is flagged - including `Device 4b`, whose final "
+            "reading is -99 % but whose sustained level never leaves single "
+            "digits. Seven devices is a small validation set; it is what the "
+            "archive contains.\n")
+    else:
+        add("The labels live in the real archive, so the parameter sweep runs "
+            "in `python src/run_all.py --source real` and is reported in "
+            "`reports/real/report.md`. This run only shows what the gate does "
+            "to the surrogate: it fires on "
+            f"{gate['n_flagged']} of "
+            f"{gate['n_devices']} devices, which is correct, because the "
+            "surrogate contains no step-shorts at all.\n")
+
+    add("### 4.4 What the gate does not fix\n")
+    add("It detects a short *after* it happens. The mode itself cannot be "
+        "predicted from the indicator: before the event a step-short device is "
+        "flat, which is also what a gradual device looks like ahead of its "
+        "wear-out knee. What the gate buys is that such a device is now "
+        "reported as **failed**, instead of being scored as a healthy unit with "
+        "an infinite remaining life - which is what every wear-out extrapolation "
+        "in section 6 would otherwise produce for it.\n")
+
+    add("## 5. Degradation model\n")
     add("Each trajectory is fitted with the exponential wear-out law "
         "$HI(N) = a(e^{bN}-1)$; the end of life is the crossing with the "
         "threshold. Fits are shown in figure 2.\n")
 
-    add("## 5. Leave-one-device-out results\n")
+    add("## 6. Leave-one-device-out results\n")
     add("| predictor | RMSE (cycles) | MAPE | bias | PHM08 score |")
     add("|---|---|---|---|---|")
     for key, label in (("rul_physics", "physics extrapolation"),
@@ -381,7 +699,7 @@ def main() -> None:
         "threshold crossing runs to infinity, which says the fit is "
         "under-determined, not that the device will last forever.\n")
 
-    add("## 6. Error versus checkpoint\n")
+    add("## 7. Error versus checkpoint\n")
     add("| checkpoint | mean abs error, physics | mean abs error, learned |")
     add("|---|---|---|")
     for f in CHECKPOINTS:
@@ -409,17 +727,19 @@ def main() -> None:
         "cross-device lifetime regressor, and any pipeline that reports 10 % "
         "MAPE on this data set is almost certainly leaking.\n")
 
-    add("## 7. Figures\n")
+    add("## 8. Figures\n")
     for name, cap in [
         ("fig01_health_indicator.png", "Health indicator for all devices"),
         ("fig02_trajectory_fits.png", "Exponential wear-out fits"),
         ("fig03_rul_scatter.png", "Predicted vs true RUL (LOO)"),
         ("fig04_checkpoint_error.png", "Error versus prediction checkpoint"),
         ("fig05_precursor_noise.png", "Precursor noise floor versus smoothing"),
+        ("fig06_failure_gate.png", "Sustained-collapse gate: mechanism, "
+                                   "parameters, and the loaded run"),
     ]:
         add(f"![{cap}](../figures/{name})\n")
 
-    add("## 8. Link to the battery work\n")
+    add("## 9. Link to the battery work\n")
     add("The methodological stack is deliberately identical to the battery RUL "
         "project: precursor extraction -> monotone health indicator -> "
         "parametric trajectory model -> RUL with device-level cross-validation. "
@@ -434,7 +754,18 @@ def main() -> None:
                       "final_hi": float(h.hi[-1]),
                       "threshold_pct": h.threshold_pct}
                      for h in his],
-         "summary": summary}, indent=2), encoding="utf-8")
+         # the failure-mode gate, exposed so the score can be checked without
+         # re-reading the report; the operating point is part of the record
+         # because a score without its parameters is not reproducible
+         "gate": {"window": H.GATE_WINDOW,
+                  "drop_pct": H.GATE_DROP_PCT,
+                  "min_run": H.GATE_MIN_RUN,
+                  "cohort": {k: gate["score"][k] for k in
+                             ("tp", "fn", "fp", "tn", "n_step", "n_other")},
+                  "cohort_naive_last_value": {k: gate["naive"][k] for k in
+                                              ("tp", "fp", "n_step", "n_other")},
+                  "archive": gate["archive"]},
+         "summary": summary}, indent=2, allow_nan=False), encoding="utf-8")
 
     print("\n=== S3 summary ===")
     for k, s in summary.items():

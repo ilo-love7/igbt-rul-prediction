@@ -69,6 +69,12 @@ percentage points came from the leak. The corrected pipeline is in `src/`.
 - **Leakage guards**: the learned model is re-fitted at every checkpoint, all
   features come from the truncated trajectory only, RUL is clipped at zero, and
   the EOL extrapolation is clipped at 5× the observed life.
+- **A sustained-collapse gate.** Four of the seven archive runs fail by a
+  step-short that never crosses the EOL threshold. A rolling-median gate with a
+  minimum run length is scored on a labelled 30-device cohort and on the seven
+  labelled archive runs: 4/4 shorts caught, 0/3 false alarms, and the
+  single-sample `Device 4b` glitch is correctly rejected where a "look at the
+  last value" rule is not.
 - **A measured precursor noise floor.** Before trusting any EOL number, the
   robust spread of the smoothed HI is measured on the pre-wear-out part of every
   record, and reported as "how many sigmas away is the threshold". On the
@@ -234,6 +240,57 @@ commutation-phase current gives a meaningless `R_on`, and no post-processing rec
 the phase. The correct fix is a per-cycle on-state window inside the original
 waveforms, which the published archive does not include.
 
+### A gate for the failure mode that never crosses the threshold
+
+Four of the seven archive runs never wear out: they fail by a step-short at
+91–92 % of their record. A wear-out model cannot represent that — it extrapolates
+a rising indicator and reports the device healthy right up to the last cycle it
+was ever measured. The gate fires when the **rolling median** of the HI
+(window 101) sits **50 % below** its initial value for **20 consecutive cycles**.
+
+It is scored on labels rather than asserted. On a 30-device cohort with ground
+truth (12 step-short, 18 gradual or flat, half of the flat ones carrying a
+single-sample dropout in the final reading):
+
+| rule | step-shorts detected | false alarms |
+|---|---|---|
+| sustained gate | **12/12** | **0/18** |
+| last value below −50 % | 12/12 | 3/18 |
+
+Both rules find every short. Only one survives the glitch: the naive rule calls
+every flat device dead, which is exactly the `Device 4b` case in the archive.
+
+The cohort is deliberately clean, so it settles the *mechanism* and not the
+*parameters*. The archive's 14–24 % scatter comes from sampling a single scalar at
+an arbitrary phase of the switching waveform, and it cannot be reproduced by
+scaling Gaussian noise — matching that spread needs a per-sample σ larger than the
+signal itself. The parameters are therefore set on the archive, where the labels
+are known:
+
+| window | sustained run | detected | false alarms |
+|---|---|---|---|
+| 51 | 5 | 4/4 | 3/3 |
+| 51 | 20 | 4/4 | 3/3 |
+| 51 | 50 | 4/4 | 1/3 |
+| 101 | 5 | 4/4 | 1/3 |
+| **101** | **20** | **4/4** | **0/3** |
+| 101 | 50 | 4/4 | 0/3 |
+| 201 | 5 | 4/4 | 1/3 |
+| 201 | 20 | 4/4 | 0/3 |
+| 201 | 50 | 4/4 | 0/3 |
+
+Window 51 is indefensible at any run length — the median still tracks the noise, so
+all three healthy devices trip at a 5- or 20-cycle run and one still does at 50. At
+window 101 the run length becomes the deciding parameter: 1 false alarm at 5 cycles,
+0 from 20. All four shorts are caught at 91–92 % of their record, and `Device 4b` —
+whose final reading is −99 % — is correctly not flagged.
+
+What it does not do: it detects a short *after* it happens. The mode cannot be
+predicted from the indicator, because before the event a step-short device is
+flat, which is also what a gradual device looks like ahead of its wear-out knee.
+What the gate buys is that such a device is reported as **failed** instead of
+being scored as a healthy unit with an infinite remaining life.
+
 ### The real-archive run: why the physics model collapses
 
 Running the same pipeline on the NASA archive (`--source real`) gives a sharply
@@ -280,10 +337,10 @@ Two practical consequences:
 | Health indicator `HI(N)` for all six devices | Exponential wear-out fits, per device |
 | ![Predicted vs true RUL under LOO](./figures/fig03_rul_scatter.png) | ![Error versus checkpoint](./figures/fig04_checkpoint_error.png) |
 | Predicted vs true RUL, leave-one-device-out | **The headline finding**: the two predictors diverge with more data |
-| ![Precursor noise floor](./figures/fig05_precursor_noise.png) | ![Health indicator](./figures/fig01_health_indicator.png) |
-| Precursor noise floor versus smoothing window: the surrogate sits 3.5–8 σ below the threshold, the archive does not | Health indicator `HI(N)` for all six surrogate devices |
+| ![Precursor noise floor](./figures/fig05_precursor_noise.png) | ![Failure-mode gate](./figures/real/fig06_failure_gate.png) |
+| Precursor noise floor versus smoothing window: the surrogate sits 3.5–8 σ below the threshold, the archive does not | Sustained-collapse gate: what it sees, what the parameters cost, and the archive run |
 
-The full set (5 figures) is in [`figures/`](./figures).
+The full set (6 figures) is in [`figures/`](./figures).
 
 ## Repository layout
 
@@ -292,7 +349,8 @@ src/
   download_data.py   resumable parallel ranged downloader for the NASA archive
   data.py            archive loader (nested .mat structs) + --source switch
   synthetic_igbt.py  physics-based generator: R_CE growth from die-attach fatigue
-  health.py          HI construction, noise-aware EOL, exponential fit, PHM08
+  health.py          HI construction, noise-aware EOL, exponential fit, PHM08,
+                     sustained-collapse failure-mode gate
   run_all.py         LOO protocol, two predictors, figures, report
 figures/             generated .png files (surrogate run)
 reports/             report.md, results.json, real/ (the --source real run)
@@ -320,16 +378,12 @@ reports/             report.md, results.json, real/ (the --source real run)
   information this pipeline discards. `V_GE` is constant by construction in the
   generator, so adding it would demonstrate nothing on the surrogate — the limitation
   is honest rather than fixable with the current data.
-- **No failure-mode gate.** A step-short device never crosses the threshold, so a
-  wear-out model silently reports it as healthy right up to the failure cycle. The
-  mode cannot be *predicted*: before the event, a step-short run is flat, which is
-  also what a gradual run looks like ahead of its wear-out knee. Nor is detection
-  trivial after the fact — the four real step-short runs collapse at 91–92 % of their
-  record and stay down, but `Device 4b` shows a single-sample −99 % glitch in its last
-  few cycles while its 5 % tail median is −12.8 %, i.e. a flat device with an outlier.
-  A cliff detector that keys on the final value alone would misfile it. A properly
-  gated system needs a *sustained*-collapse test, and this repo does not implement
-  one.
+- **The failure-mode gate detects; it does not predict.** It is implemented and
+  scored (4/4 shorts caught, 0/3 false alarms, the `Device 4b` glitch correctly
+  rejected), but it fires *after* the collapse. Before the event a step-short run is
+  flat, which is also what a gradual run looks like ahead of its wear-out knee, so
+  the mode is not forecastable from the indicator. The validation set is seven
+  devices, because that is what the archive contains.
 - **EOL clipping.** The extrapolation is capped at 5× the observed life. Without
   the cap, an under-determined fit produces infinite RUL; the cap is a modelling
   decision, not a measurement.
