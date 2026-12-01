@@ -144,3 +144,63 @@ def phm_score(rul_true: np.ndarray, rul_pred: np.ndarray) -> float:
     d = np.clip((rul_pred - rul_true) / np.maximum(rul_true, 1e-9), -50, 50)
     score = np.where(d < 0, np.exp(-d / 13.0) - 1.0, np.exp(d / 10.0) - 1.0)
     return float(np.sum(score))
+
+
+# ---------------------------------------------------------------------------
+# Failure-mode gate
+# ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Precursor noise floor
+# ---------------------------------------------------------------------------
+WINDOW_LADDER = (15, 51, 101, 201, 501, 1001)
+
+
+def _rolling_median(y: np.ndarray, w: int) -> np.ndarray:
+    if w <= 1 or len(y) <= w:
+        return np.asarray(y, dtype=float)
+    pad = w // 2
+    padded = np.pad(y, pad, mode="edge")
+    return np.median(
+        np.lib.stride_tricks.sliding_window_view(padded, w), axis=1)[: len(y)]
+
+
+def _robust_sigma(y: np.ndarray) -> float:
+    y = np.asarray(y, dtype=float)
+    if len(y) == 0:
+        return float("nan")
+    return 1.4826 * float(np.median(np.abs(y - np.median(y))))
+
+
+def noise_floor_vs_window(r_on, threshold_pct: float = 5.0,
+                          early_fraction: float = 0.4,
+                          windows: Sequence[int] = WINDOW_LADDER) -> dict:
+    """How much noise survives each smoothing window, measured on flat ground.
+
+    The point of this function is to answer a question the EOL threshold
+    silently assumes: *is the precursor quiet enough to resolve the threshold at
+    all?*  It is measured, not assumed - the robust (MAD) spread of the smoothed
+    health indicator over the first ``early_fraction`` of the record, which for
+    a device that has not started wearing out yet is pure noise plus drift.
+
+    A threshold of ``T`` percent is only resolvable if this floor is well below
+    it; ``T/4`` is the working rule used by :func:`build_hi` when it lifts the
+    nominal threshold to ``4 sigma``.
+    """
+    y = np.asarray(r_on, dtype=float)
+    y = y[np.isfinite(y)]
+    if len(y) < 100:
+        return {"windows": [], "sigma_pct": [], "ref": float("nan")}
+    ref = float(np.median(y[: max(20, len(y) // 50)]))
+    hi = (y - ref) / ref * 100.0
+    head_len = max(50, int(early_fraction * len(hi)))
+    sig = []
+    for w in windows:
+        if w > len(hi) // 4:
+            break
+        sig.append(_robust_sigma(_rolling_median(hi, w)[:head_len]))
+    return {
+        "windows": list(windows[: len(sig)]),
+        "sigma_pct": sig,
+        "ref": ref,
+        "resolvable": bool(sig and sig[-1] <= threshold_pct / 4.0),
+    }

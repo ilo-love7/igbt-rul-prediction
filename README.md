@@ -69,6 +69,12 @@ percentage points came from the leak. The corrected pipeline is in `src/`.
 - **Leakage guards**: the learned model is re-fitted at every checkpoint, all
   features come from the truncated trajectory only, RUL is clipped at zero, and
   the EOL extrapolation is clipped at 5× the observed life.
+- **A measured precursor noise floor.** Before trusting any EOL number, the
+  robust spread of the smoothed HI is measured on the pre-wear-out part of every
+  record, and reported as "how many sigmas away is the threshold". On the
+  surrogate that is 3.5–7.9 σ; on the real archive it is below 1 σ at a workable
+  window, which is why the archive cannot support a prognostic result — measured,
+  not assumed.
 
 ## Install
 
@@ -115,7 +121,8 @@ below.
 ## Quick start
 
 ```bash
-python src/run_all.py
+python src/run_all.py --source synthetic     # the numbers quoted in this README
+python src/run_all.py --source real          # the NASA archive, same pipeline
 ```
 
 Expected output:
@@ -182,6 +189,51 @@ on this data set is almost certainly leaking.**
 The 2.3× spread in lifetime is what makes this hard: a model that has never seen
 Device_2 has no basis for predicting a life 40 % shorter than the mean.
 
+### Is the precursor quiet enough to resolve a 5 % threshold?
+
+A 5 % EOL threshold is only meaningful if the health indicator is quiet enough to
+resolve it. That is easy to assume and never checked, so it is measured here: the
+robust (MAD) spread of the smoothed HI over the first 40 % of each record, where the
+device has not started wearing out and any variation is noise plus drift.
+
+On the surrogate, smoothing barely changes the floor — it is already clean — and the
+threshold sits comfortably clear of it:
+
+| device | σ at 51-cycle window | σ at largest window | threshold in sigmas |
+|---|---|---|---|
+| Device_1 | 1.32 % | 1.31 % | 3.8 σ |
+| Device_2 | 1.24 % | 1.22 % | 4.1 σ |
+| Device_3 | 1.42 % | 1.42 % | 3.5 σ |
+| Device_4 | 1.14 % | 1.15 % | 4.4 σ |
+| Device_5 | 0.70 % | 0.66 % | 7.6 σ |
+| Device_6 | 0.72 % | 0.63 % | 7.9 σ |
+
+3.5–7.9 noise sigmas of headroom means an EOL crossing is a real detection rather than
+a noise excursion, and the nominal threshold is kept rather than lifted. **This is the
+regime a prognostic study needs, and it is the reason the published numbers use the
+surrogate.**
+
+The real archive is in the opposite regime:
+
+| | σ at 51-cycle window | σ at largest window | best-case headroom |
+|---|---|---|---|
+| synthetic (6 devices) | 0.70 – 1.42 % | 0.63 – 1.42 % | 3.5 σ |
+| NASA archive (7 runs) | 14.3 – 24.1 % | 1.30 – 7.70 % | 0.6 σ |
+
+Smoothing a real run over a thousand cycles still leaves 1.3–7.7 % of spread — the
+same order as the 5 % threshold itself. **No window makes the archive's precursor
+resolvable.** That is why `build_hi` lifts the threshold to 4 σ whenever a measured
+`R_on` is present, and it is why the real-archive EOL lands at or near the end of the
+record: the pipeline is not detecting a crossing, it is reporting the last cycle it saw.
+
+The cause is in the data format, not the pipeline. Each entry in
+`steadyState(k).timeDomain` is a **single scalar** captured at an arbitrary instant of
+the switching waveform, and the recorded collector current swings through both signs
+across a stress cycle — from roughly −0.22 A to +0.45 A. A sample taken at negative or
+commutation-phase current gives a meaningless `R_on`, and no post-processing recovers
+the phase. The correct fix is a per-cycle on-state window inside the original
+waveforms, which the published archive does not include.
+
 ### The real-archive run: why the physics model collapses
 
 Running the same pipeline on the NASA archive (`--source real`) gives a sharply
@@ -214,9 +266,11 @@ Two practical consequences:
 2. **The health indicator has to be the resistance, not the voltage.** In the
    archive the switched collector current is not held constant, so `V_CE` alone
    is confounded; `build_hi` uses `R_on = V_CE / I_C` when the loader supplies
-   it. The `R_on` noise floor is about 5 %, so the EOL threshold is lifted to
-   `4 σ` of the indicator measured over the first 40 % of the trajectory — without
-   that, measurement noise trips the 5 % threshold on the fourth cycle.
+   it. The archive's `R_on` noise floor is 14–24 % at a 51-cycle window and still
+   1.3–7.7 % after smoothing over a thousand cycles (see "Is the precursor quiet
+   enough?" above), so the EOL threshold is lifted to `4 σ` of the indicator measured
+   over the first 40 % of the trajectory — without that, noise trips the 5 % threshold
+   within the first few dozen cycles.
 
 ### Figures
 
@@ -226,8 +280,10 @@ Two practical consequences:
 | Health indicator `HI(N)` for all six devices | Exponential wear-out fits, per device |
 | ![Predicted vs true RUL under LOO](./figures/fig03_rul_scatter.png) | ![Error versus checkpoint](./figures/fig04_checkpoint_error.png) |
 | Predicted vs true RUL, leave-one-device-out | **The headline finding**: the two predictors diverge with more data |
+| ![Precursor noise floor](./figures/fig05_precursor_noise.png) | ![Health indicator](./figures/fig01_health_indicator.png) |
+| Precursor noise floor versus smoothing window: the surrogate sits 3.5–8 σ below the threshold, the archive does not | Health indicator `HI(N)` for all six surrogate devices |
 
-The full set (4 figures) is in [`figures/`](./figures).
+The full set (5 figures) is in [`figures/`](./figures).
 
 ## Repository layout
 
@@ -252,13 +308,28 @@ reports/             report.md, results.json, real/ (the --source real run)
   run-to-failure scatter, or the real variance in `b`. Numbers obtained on it are
   a rehearsal, not a result about the NASA devices — the real-archive run is
   reported separately above precisely so the two are not conflated.
-- **The real archive cannot support LOO.** Seven runs, but four of them fail by
-  step-short and one is flat; only two are comparable gradual-degradation
-  trajectories. The real-data numbers above are therefore an illustration of the
-  protocol under failure-mode mismatch, not a validated prognostic result.
+- **The real archive cannot support LOO, for two independent reasons.** Seven runs,
+  but four fail by step-short and one is flat, so only two are comparable
+  gradual-degradation trajectories. And separately, the per-cycle `R_on` in that
+  archive is not resolvable at the 5 % threshold at all (14–24 % noise at a 51-cycle
+  window, 1.3–7.7 % even after heavy smoothing). Either reason alone would block a
+  validated prognostic result; the real-data numbers above are an illustration of the
+  protocol, not a result.
 - **One precursor.** Only `V_CE(on)` (surrogate) or `R_on` (real) is used. The
   NASA set also records `V_GE` and collector current, which carry thermal
-  information this pipeline discards.
+  information this pipeline discards. `V_GE` is constant by construction in the
+  generator, so adding it would demonstrate nothing on the surrogate — the limitation
+  is honest rather than fixable with the current data.
+- **No failure-mode gate.** A step-short device never crosses the threshold, so a
+  wear-out model silently reports it as healthy right up to the failure cycle. The
+  mode cannot be *predicted*: before the event, a step-short run is flat, which is
+  also what a gradual run looks like ahead of its wear-out knee. Nor is detection
+  trivial after the fact — the four real step-short runs collapse at 91–92 % of their
+  record and stay down, but `Device 4b` shows a single-sample −99 % glitch in its last
+  few cycles while its 5 % tail median is −12.8 %, i.e. a flat device with an outlier.
+  A cliff detector that keys on the final value alone would misfile it. A properly
+  gated system needs a *sustained*-collapse test, and this repo does not implement
+  one.
 - **EOL clipping.** The extrapolation is capped at 5× the observed life. Without
   the cap, an under-determined fit produces infinite RUL; the cap is a modelling
   decision, not a measurement.
