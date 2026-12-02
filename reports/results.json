@@ -108,6 +108,181 @@
       }
     ]
   },
+  "cohort_ladder": {
+    "ladder": [
+      {
+        "n_devices": 6,
+        "checkpoint": 0.4,
+        "physics_mean": 7767.875434822756,
+        "physics_p05": 4735.554838895879,
+        "physics_p95": 10431.012298845371,
+        "learned_mean": 2270.6681323030066,
+        "learned_p05": 906.4396778844686,
+        "learned_p95": 3779.2909531032333
+      },
+      {
+        "n_devices": 6,
+        "checkpoint": 0.6,
+        "physics_mean": 7034.349211491103,
+        "physics_p05": 3239.5545058480875,
+        "physics_p95": 11955.46298831376,
+        "learned_mean": 2227.650150510164,
+        "learned_p05": 840.3697939299144,
+        "learned_p95": 4111.361528073711
+      },
+      {
+        "n_devices": 6,
+        "checkpoint": 0.8,
+        "physics_mean": 4129.979174729731,
+        "physics_p05": 1495.2813884595882,
+        "physics_p95": 8268.116096204318,
+        "learned_mean": 1985.834670853487,
+        "learned_p05": 952.8430036314754,
+        "learned_p95": 3363.5203569898977
+      },
+      {
+        "n_devices": 12,
+        "checkpoint": 0.4,
+        "physics_mean": 7913.937227480987,
+        "physics_p05": 6420.22366901456,
+        "physics_p95": 9460.583718915845,
+        "learned_mean": 1790.6873566396823,
+        "learned_p05": 988.2638428129584,
+        "learned_p95": 2743.494926046999
+      },
+      {
+        "n_devices": 12,
+        "checkpoint": 0.6,
+        "physics_mean": 6750.311622733084,
+        "physics_p05": 4301.253641975499,
+        "physics_p95": 9888.045860717602,
+        "learned_mean": 1850.315126638618,
+        "learned_p05": 1061.8892670531345,
+        "learned_p95": 2761.1353091760966
+      },
+      {
+        "n_devices": 12,
+        "checkpoint": 0.8,
+        "physics_mean": 4032.8190308731255,
+        "physics_p05": 1952.941234767726,
+        "physics_p95": 6441.992761384877,
+        "learned_mean": 1765.6373798544155,
+        "learned_p05": 1025.7788692629883,
+        "learned_p95": 2721.8113938499573
+      },
+      {
+        "n_devices": 25,
+        "checkpoint": 0.4,
+        "physics_mean": 8054.305107218386,
+        "physics_p05": 6856.48035241879,
+        "physics_p95": 9438.764961462362,
+        "learned_mean": 1554.8416829326366,
+        "learned_p05": 1108.6274323742575,
+        "learned_p95": 2071.8075053953717
+      },
+      {
+        "n_devices": 25,
+        "checkpoint": 0.6,
+        "physics_mean": 6919.088937302182,
+        "physics_p05": 5258.1202013673665,
+        "physics_p95": 8790.624446912232,
+        "learned_mean": 1614.5585889377937,
+        "learned_p05": 1180.7397648878489,
+        "learned_p95": 2107.9440431460857
+      },
+      {
+        "n_devices": 25,
+        "checkpoint": 0.8,
+        "physics_mean": 3947.1898810885828,
+        "physics_p05": 2518.8845254045164,
+        "physics_p95": 5559.2024605092,
+        "learned_mean": 1543.7069309493493,
+        "learned_p05": 1179.2883096934386,
+        "learned_p95": 1945.8502591520366
+      },
+      {
+        "n_devices": 50,
+        "checkpoint": 0.4,
+        "physics_mean": 8088.476386106427,
+        "physics_p05": 7508.132853210792,
+        "physics_p95": 8810.064475630074,
+        "learned_mean": 1468.77373433945,
+        "learned_p05": 1208.9536181879791,
+        "learned_p95": 1722.8262062329713
+      },
+      {
+        "n_devices": 50,
+        "checkpoint": 0.6,
+        "physics_mean": 6707.614043419466,
+        "physics_p05": 5530.341518905325,
+        "physics_p95": 7748.125706498701,
+        "learned_mean": 1543.3958089455214,
+        "learned_p05": 1245.7410095475889,
+        "learned_p95": 1771.4810315375796
+      },
+      {
+        "n_devices": 50,
+        "checkpoint": 0.8,
+        "physics_mean": 3877.481094619704,
+        "physics_p05": 2950.7237537752953,
+        "physics_p95": 4717.718934246982,
+        "learned_mean": 1483.6615247291527,
+        "learned_p05": 1289.400019919737,
+        "learned_p95": 1680.04016350372
+      }
+    ],
+    "direction": [
+      {
+        "n_devices": 6,
+        "p_physics_worse": 0.13333333333333333,
+        "p_learned_worse": 0.39166666666666666,
+        "learned_40pct_mean": 2270.6681323030066,
+        "improvement_vs_6_pct": 0.0
+      },
+      {
+        "n_devices": 12,
+        "p_physics_worse": 0.0,
+        "p_learned_worse": 0.45,
+        "learned_40pct_mean": 1790.6873566396823,
+        "improvement_vs_6_pct": 21.138305894860455
+      },
+      {
+        "n_devices": 25,
+        "p_physics_worse": 0.0,
+        "p_learned_worse": 0.5,
+        "learned_40pct_mean": 1554.8416829326366,
+        "improvement_vs_6_pct": 31.524926042113822
+      },
+      {
+        "n_devices": 50,
+        "p_physics_worse": 0.0,
+        "p_learned_worse": 0.5333333333333333,
+        "learned_40pct_mean": 1468.77373433945,
+        "improvement_vs_6_pct": 35.31534998688875
+      }
+    ],
+    "published": {
+      "40": {
+        "physics": 8497.270480535242,
+        "learned": 1998.9050766430128
+      },
+      "60": {
+        "physics": 5603.470540869253,
+        "learned": 3965.220661797996
+      },
+      "80": {
+        "physics": 2725.805342829055,
+        "learned": 4239.274059211085
+      }
+    },
+    "published_p_learned_worse": 1.0,
+    "p_learned_worse_6": 0.39166666666666666,
+    "p_physics_worse_6": 0.13333333333333333,
+    "p_physics_worse_12": 0.0,
+    "improvement_6_to_50_pct": 35.31534998688875,
+    "n_rep": 120,
+    "pool": 120
+  },
   "summary": {
     "rul_physics": {
       "rmse": 6878.482357405078,

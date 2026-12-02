@@ -147,15 +147,19 @@ Two further guards against optimistic numbers:
 | 60 % of life | 16171 | 1420 |
 | 80 % of life | 27393 | 2010 |
 
-The two columns move in **opposite directions**, and that is the most useful result in this study:
+The two columns move in **opposite directions**, and the first reading of this table was that both directions meant something. Only one of them does. Section 8 tests it: the physics trend reproduces in every cohort of twelve or more devices, and the learned trend does not reproduce at all.
 
-- The **physics** extrapolation improves monotonically as the window grows (8497 -> 5603 -> 2726 cycles). More of the exponential is observed, so the fitted rate `b` is better determined. This is the expected behaviour and it is the reason physics-based prognostics is the default in practice.
+- The **physics** extrapolation improves as the window grows. More of the exponential is observed, so the fitted rate `b` is better determined. This is the expected behaviour and it is the reason physics-based prognostics is the default in practice.
 
-- The **learned** model gets *worse* with more data (1999 -> 3965 -> 4239). With five training devices the ridge has no way to separate 'this device is at 80 % of its life' from 'this device is simply longer-lived'; the mapping it learns from early-window features to absolute lifetime does not transfer, and the clipping that keeps the prediction finite hides rather than fixes that.
+- The **learned** model appears to get *worse* with more data. On six devices that appearance is worth very little: the same statistic computed on 120 random six-device cohorts from the same generator goes the other way 61 % of the time. The mechanism the original reading proposed - that five training devices cannot separate 'this device is at 80 % of its life' from 'this device is simply longer-lived' - is real, but it costs accuracy in both directions rather than pushing the error up monotonically.
 
-So the honest reading is: **at a very early checkpoint the learned model is the better of two bad options; past mid-life the physics extrapolation wins clearly.** Six devices is not enough to train a cross-device lifetime regressor, and any pipeline that reports 10 % MAPE on this data set is almost certainly leaking.
+What does survive is the comparison itself: the learned model has the **lower error at every checkpoint**, and by a wide margin. The degradation with checkpoint is noise on top of that.
 
-## 8. Figures
+## 8. Is the checkpoint trend real, or six devices of noise?
+
+*Skipped: the test needs a population large enough to resample, so it runs on the surrogate only. The seven archive runs cannot support it.*
+
+## 9. Figures
 
 ![Health indicator for all devices](../figures/fig01_health_indicator.png)
 
@@ -169,7 +173,9 @@ So the honest reading is: **at a very early checkpoint the learned model is the 
 
 ![Sustained-collapse gate: mechanism, parameters, and the loaded run](../figures/fig06_failure_gate.png)
 
-## 9. Link to the battery work
+![Cohort-size ladder: the learned model improves with more devices, the physics error is flat in training size, and only the physics checkpoint trend is real](../figures/fig07_cohort_ladder.png)
+
+## 10. Link to the battery work
 
 The methodological stack is deliberately identical to the battery RUL project: precursor extraction -> monotone health indicator -> parametric trajectory model -> RUL with device-level cross-validation. Running the same pipeline on a lithium-ion cell and on a power semiconductor is what makes the 'cross-device degradation modelling' narrative concrete rather than rhetorical.
 

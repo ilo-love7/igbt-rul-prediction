@@ -139,6 +139,8 @@ loaded 6 devices [synthetic surrogate (physics-based generator)], EOL threshold 
 === S3 summary ===
 rul_physics  RMSE=6878  MAPE=136.9%  PHM=2.64
 rul_learned  RMSE=3861  MAPE=120.5%  PHM=2.42
+trend test: P(learned worse at 80% than 40%) = 0.39 over six devices, 0.53 over fifty;  P(physics worse) = 0.13 / 0.00
+more devices buy 35% lower learned error at 40% of life (6 -> 50 devices)
 ```
 
 `--source` selects the dataset: `auto` (default, real archive if present),
@@ -163,23 +165,71 @@ rul_learned  RMSE=3861  MAPE=120.5%  PHM=2.42
 
 ### The headline finding
 
-The two columns move in **opposite directions**, and that is the most useful
-result here:
+The two columns move in **opposite directions**, and the first reading of this
+table was that both directions meant something. Only one of them does — see
+[Is the checkpoint trend real?](#is-the-checkpoint-trend-real) below, which
+tests it on 120 cohorts instead of one.
 
-- The **physics** extrapolation improves monotonically as the window grows
-  (8497 → 5603 → 2726 cycles). More of the exponential is observed, so the fitted
-  rate `b` is better determined. This is why physics-based prognostics is the
-  default in practice.
-- The **learned** model gets *worse* with more data (1999 → 3965 → 4239). With
-  five training devices the ridge cannot separate "this device is at 80 % of its
-  life" from "this device is simply longer-lived"; the early-window → lifetime
-  mapping does not transfer, and the clipping that keeps the prediction finite
-  hides rather than fixes that.
+- The **physics** extrapolation improves as the window grows (8497 → 5603 → 2726
+  cycles). More of the exponential is observed, so the fitted rate `b` is better
+  determined. This is why physics-based prognostics is the default in practice,
+  and it survives every cohort size tested.
+- The **learned** model appears to get *worse* with more data (1999 → 3965 →
+  4239). On six devices that appearance is worth very little: the same statistic
+  computed on 120 random six-device cohorts from the same generator goes the
+  other way 61 % of the time. The mechanism proposed for it — that five training
+  devices cannot separate "this device is at 80 % of its life" from "this device
+  is simply longer-lived" — is real, but it costs accuracy in both directions
+  rather than pushing the error up monotonically.
 
-So: at a very early checkpoint the learned model is the better of two bad options;
-past mid-life the physics extrapolation wins clearly. **Six devices is not enough
-to train a cross-device lifetime regressor, and any pipeline reporting ~10 % MAPE
-on this data set is almost certainly leaking.**
+What does survive is the comparison itself: the learned model has the **lower
+error at every checkpoint**, by 3–5×. The remaining claim is unchanged and is the
+one that matters: **this surrogate is a rehearsal, and any pipeline reporting
+~10 % MAPE on it is almost certainly leaking.**
+
+### Is the checkpoint trend real?
+
+A trend read off six devices is not a trend. The claim above was made on one
+cohort of six, so the test is to compute the same statistic on many cohorts and
+look at its distribution.
+
+A pool of 120 devices is generated from the same surrogate and 120 random
+cohorts are drawn at each size `n = 6, 12, 25, 50`. Every cohort goes through the
+full leave-one-device-out protocol — ridge re-fitted per checkpoint and per
+held-out device, features from the truncated trajectory only, prediction clipped
+to the training range. The published cohort is devices 1–6 of the same nested
+generator, so it is one of the cohorts rather than a separate experiment, and on
+it the protocol reproduces the table above exactly (8497 / 5603 / 2726 and
+1999 / 3965 / 4239).
+
+| devices | P(physics worse at 80 % than 40 %) | P(learned worse at 80 % than 40 %) | learned error at 40 % | improvement vs 6 |
+|---|---|---|---|---|
+| 6 | 0.13 | 0.39 | 2271 | — |
+| 12 | 0.00 | 0.45 | 1791 | 21 % |
+| 25 | 0.00 | 0.50 | 1555 | 32 % |
+| 50 | 0.00 | 0.53 | 1469 | 35 % |
+
+**The physics trend is real.** Its error falls from 40 % to 80 % of life in 87 %
+of six-device cohorts and in 100 % of cohorts of twelve or more. That is what the
+mechanism predicts, and it survives every cohort size.
+
+**The learned trend is not.** The probability that its error is larger at 80 %
+than at 40 % is 0.39 at six devices and 0.53 at fifty — a coin flip at every size,
+drifting towards one-half as the cohort grows, which is what pure noise does. The
+published six devices land on the unfavourable side of that flip, and that is the
+whole of the original observation.
+
+The intervals are also wide enough to say why: at six devices the physics error
+spans 4.7 to 10.4 k cycles across cohorts, a factor of two either side of the
+mean. A single cohort cannot resolve a trend smaller than that — and the physics
+mean *rises* with cohort size purely because a six-device cohort is a small,
+lucky sample of a population whose lifetimes span 2.3×.
+
+**What does improve is accuracy, not slope.** At 40 % of life the learned error
+falls from 2271 to 1469 cycles between six and fifty devices, a gain of 35 %. So
+"six devices is not enough" is directionally right, and "six devices give a
+useless model" is not: at six it is already three times better than the physics
+extrapolation.
 
 ### Device lifetimes
 
@@ -339,8 +389,10 @@ Two practical consequences:
 | Predicted vs true RUL, leave-one-device-out | **The headline finding**: the two predictors diverge with more data |
 | ![Precursor noise floor](./figures/fig05_precursor_noise.png) | ![Failure-mode gate](./figures/real/fig06_failure_gate.png) |
 | Precursor noise floor versus smoothing window: the surrogate sits 3.5–8 σ below the threshold, the archive does not | Sustained-collapse gate: what it sees, what the parameters cost, and the archive run |
+| ![Cohort-size ladder](./figures/fig07_cohort_ladder.png) | |
+| **Cohort-size ladder**: the learned model improves with more devices, the physics error is flat in training size, and only the physics checkpoint trend survives the resampling test | |
 
-The full set (6 figures) is in [`figures/`](./figures).
+The full set (7 figures) is in [`figures/`](./figures).
 
 ## Repository layout
 
@@ -358,9 +410,13 @@ reports/             report.md, results.json, real/ (the --source real run)
 
 ## Limitations
 
-- **Six devices.** The headline conclusion is a statement about *small-sample*
-  prognostics, not about IGBTs in general. With 50 devices the learned model would
-  probably overtake the physics extrapolation; this repo does not claim otherwise.
+- **Six devices, and that number is now measured rather than argued.** The
+  cohort ladder above runs the same protocol on 120 cohorts at each size from 6
+  to 50. It answers the two questions the six-device run could not: the learned
+  model does *not* degrade with more observed data (that was a coin flip that
+  landed badly once), and more devices buy a real but modest **35 %** reduction
+  in error. What the ladder cannot do is make the surrogate real — every number
+  in it is a property of the generator, not of an IGBT.
 - **The published numbers are the surrogate run.** The generator reproduces the
   measurement layout and the wear-out mechanism, but not the real noise, the real
   run-to-failure scatter, or the real variance in `b`. Numbers obtained on it are

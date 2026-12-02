@@ -122,6 +122,7 @@
       }
     ]
   },
+  "cohort_ladder": null,
   "summary": {
     "rul_physics": {
       "rmse": 21075.776179991877,
